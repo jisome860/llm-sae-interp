@@ -1,0 +1,131 @@
+# Unified configuration for LLM Mechanistic Interpretability & Activation Steering via SAE
+# Aligns with AGENTS.md hardware constraints (local 8GB VRAM debug + Kaggle T4 full training)
+
+seed: 42
+
+base_model:
+  # Public HuggingFace model with no gated access (alternative: "Qwen/Qwen2.5-1.5B")
+  name: "Qwen/Qwen3-1.7B"
+  # Target transformer block index for residual stream extraction (Qwen3-1.7B has 28 layers; 16 is ~57%, clearer semantics for steering)
+  layer_idx: 16
+  hook_point: "resid_post"
+  # "auto" selects bfloat16 on Ampere+ RTX GPUs (cc >= 8.0), float16 on T4/Volta/Turing, float32 on CPU
+  dtype: "auto"
+  # Optional 4-bit quantization for memory-constrained local 8GB VRAM runs
+  load_in_4bit: false
+
+data:
+  dataset_name: "HuggingFaceFW/fineweb-edu"
+  dataset_config: "sample-10BT"
+  split: "train"
+  text_column: "text"
+  streaming: true
+  # Document-level streaming shuffle buffer so train/val splits are i.i.d. across web domains
+  shuffle_buffer_docs: 1000
+  seq_len: 512
+  # Exclude position-0 attention-sink massive activations (Qwen3-1.7B L16: pos0 norm ~14,073 vs pos1+ ~266)
+  skip_first_token: true
+  # Filter residual-stream tokens whose L2 norm exceeds 5x batch median (mid-sequence massive activations)
+  max_norm_ratio: 5.0
+  # Full training budget (10M-20M tokens per AGENTS.md)
+  train_tokens: 10000000
+  val_tokens: 200000
+  # Activation shuffle buffer size (in tokens) to decorrelate sequential tokens
+  activation_buffer_size: 131072
+  # Sequences per forward pass through the frozen base LLM
+  model_batch_size: 8
+
+sae:
+  # Active SAE variant: "l1" | "topk" | "jumprelu"
+  variant: "topk"
+  # Residual stream width (Qwen3-1.7B = 2048; Qwen2.5-1.5B = 1536; auto-detected from base model at runtime)
+  d_in: 2048
+  # Dictionary expansion factor M = expansion_factor * d_in (ablation supports 4, 8, 16)
+  expansion_factor: 8
+  # Initialize W_enc = W_dec.T (untied during training)
+  tie_init: true
+  # Normalize residual-stream inputs by global per-element RMS (stored in checkpoint & auto-unscaled)
+  normalize_input: true
+
+  l1:
+    l1_coef: 2.0e-3
+    l1_warmup_steps: 1000
+
+  topk:
+    # Active features per token (ablation supports 32, 64, 128)
+    k: 64
+    # Number of dead latents used in AuxK residual reconstruction loss
+    auxk_k: 512
+    # Weight on AuxK loss (1/32 following Gao et al. 2024)
+    auxk_coef: 0.03125
+    # Mark latent as dead if inactive for this many tokens
+    dead_token_threshold: 2000000
+
+  jumprelu:
+    # Initial learnable threshold theta > 0 (calibrated for pos1+ RMS=1.0 normalized inputs)
+    initial_threshold: 1.2
+    # Rectangular KDE bandwidth epsilon for STE gradient estimation
+    bandwidth: 0.4
+    # Weight on differentiable L0 sparsity penalty (calibrated for RMS=1.0 normalized MSE)
+    sparsity_coef: 3.0e-4
+    sparsity_warmup_steps: 1000
+
+training:
+  # Activation tokens per SAE optimizer step
+  batch_size: 4096
+  lr: 3.0e-4
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  grad_clip_norm: 1.0
+  lr_warmup_steps: 500
+  # Fraction of total steps for linear LR decay at the end of training
+  lr_decay_ratio: 0.2
+  log_every_steps: 50
+  eval_every_steps: 500
+  checkpoint_every_steps: 1000
+
+# Overrides applied automatically when running with --debug (local 8GB VRAM smoke test < 2 min)
+debug:
+  train_tokens: 50000
+  val_tokens: 10000
+  shuffle_buffer_docs: 0
+  seq_len: 128
+  model_batch_size: 4
+  activation_buffer_size: 8192
+  batch_size: 512
+  lr: 5.0e-4
+  dead_token_threshold: 8192
+  l1_warmup_steps: 20
+  sparsity_warmup_steps: 20
+  lr_warmup_steps: 10
+  log_every_steps: 10
+  eval_every_steps: 25
+  checkpoint_every_steps: 50
+
+evaluation:
+  val_tokens: 200000
+  ce_eval_batches: 32
+  dead_eval_threshold_tokens: 0
+
+# Post-training ONLY (strictly zero distillation; SAE weights must be frozen)
+autointerp:
+  num_features: 200
+  top_k_examples: 10
+  explain_examples: 5
+  score_pos_examples: 5
+  score_neg_examples: 5
+  context_window_tokens: 32
+  max_concurrency: 50
+  max_retries: 5
+  request_timeout_sec: 60
+
+steering:
+  coefficients: [-3.0, -1.5, 0.0, 1.5, 3.0]
+  max_new_tokens: 128
+  temperature: 0.7
+  top_p: 0.9
+
+paths:
+  checkpoints_dir: "outputs/checkpoints"
+  eval_logs_dir: "outputs/eval_logs"
+  figures_dir: "outputs/figures"

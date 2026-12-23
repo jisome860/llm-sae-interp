@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets & local environment
+.env
+.env.local
+
+# Heavy outputs (weights, logs, figures, archives)
+*.pt
+*.pth
+*.safetensors
+*.zip
+outputs/checkpoints/*
+!outputs/checkpoints/.gitkeep
+outputs/eval_logs/*
+!outputs/eval_logs/.gitkeep
+outputs/figures/*
+!outputs/figures/.gitkeep
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
