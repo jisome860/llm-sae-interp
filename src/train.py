@@ -13,6 +13,7 @@ import copy
 import json
 import logging
 import math
+import os
 import random
 import sys
 import time
@@ -542,5 +543,18 @@ def main() -> None:
     )
 
 
+def _flush_and_exit_zero() -> None:
+    """Flush all log handlers/streams and exit cleanly without blocking on HF streaming GC."""
+    for handler in logging.getLogger().handlers:
+        try:
+            handler.flush()
+        except Exception:
+            pass
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
 if __name__ == "__main__":
     main()
+    _flush_and_exit_zero()
